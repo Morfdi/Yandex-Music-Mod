@@ -114,6 +114,7 @@ export async function processBuild(build: AppBuild, prepare?: BuildPrepare) {
   const appAsarPath = path.resolve(path.join(extractDir, "resources", "app.asar"));
   const appIconIcoPath = path.resolve(path.join(extractDir, "resources", "assets", "icon.ico"));
   const appIconPngPath = path.resolve(path.join(extractDir, "resources", "assets", "icon.png"));
+  const appIconIcnsPath = path.resolve(path.join(extractDir, "resources", "assets", "icon.icns"));
 
   if (fs.existsSync(appAsarPath)) {
     logProgress(`✔️   Found app.asar`);
@@ -147,6 +148,9 @@ export async function processBuild(build: AppBuild, prepare?: BuildPrepare) {
     fs.mkdirSync(path.join(buildDir, "src", "assets"), { recursive: true });
     if (fs.existsSync(appIconIcoPath)) {
       fs.copyFileSync(appIconIcoPath, path.join(buildDir, "src", "assets", "icon.ico"));
+    }
+    if (fs.existsSync(appIconIcnsPath)) {
+      fs.copyFileSync(appIconIcnsPath, path.join(buildDir, "src", "assets", "icon.icns"));
     }
     fs.copyFileSync(path.join(__projectRoot, "yaicon.png"), path.join(buildDir, "src", "assets", "icon.png"));
     logProgress(`✔️   Extracted app icons`);
@@ -265,7 +269,7 @@ export async function processBuild(build: AppBuild, prepare?: BuildPrepare) {
       icon: "assets/icon.ico",
     },
     mac: {
-      icon: "assets/icon.png",
+      icon: fs.existsSync(path.join(buildDir, "src", "assets", "icon.icns")) ? "assets/icon.icns" : "assets/icon.png",
       category: "public.app-category.music",
       target: ["zip"],
       identity: null,

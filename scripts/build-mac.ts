@@ -46,6 +46,12 @@ await processBuild(build, async ({ extractDir, binaryPath, tempDir }) => {
     // В macOS-сборке иконка .icns, а патчеру нужен png/ico в assets.
     const assetsDir = path.join(extractDir, "resources", "assets");
     fs.mkdirSync(assetsDir, { recursive: true });
+
+    const icnsName = fs.readdirSync(resourcesDir).find((entry) => entry.toLowerCase().endsWith(".icns"));
+    if (icnsName) {
+      fs.copyFileSync(path.join(resourcesDir, icnsName), path.join(assetsDir, "icon.icns"));
+    }
+
     const pngIcon = path.join(assetsDir, "icon.png");
     if (!fs.existsSync(pngIcon)) {
       fs.copyFileSync(path.join(projectRoot, "yaicon.png"), pngIcon);
