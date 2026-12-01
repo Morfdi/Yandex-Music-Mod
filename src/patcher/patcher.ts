@@ -13,7 +13,53 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const __projectRoot = path.resolve(__dirname, "..", "..");
 
-export async function processBuild(build: AppBuild) {
+const FFMPEG_STATIC_RELEASE = "b6.1.1";
+
+/**
+ * ffmpeg-static кладёт бинарник только для платформы, на которой выполняется
+ * postinstall. Bun блокирует postinstall-скрипты, поэтому при необходимости
+ * скачиваем подходящий бинарник сами.
+ */
+async function ensureFfmpegBinary(moddedDir: string) {
+  const platform = process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux";
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const binaryName = platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
+  const packageDir = path.join(moddedDir, "node_modules", "ffmpeg-static");
+  const target = path.join(packageDir, binaryName);
+
+  if (fs.existsSync(target) && fs.statSync(target).size > 1_000_000) {
+    if (platform !== "win32") fs.chmodSync(target, 0o755);
+    return;
+  }
+
+  const url = `https://github.com/eugeneware/ffmpeg-static/releases/download/${FFMPEG_STATIC_RELEASE}/ffmpeg-${platform}-${arch}.gz`;
+  console.log(`⬇️   Downloading ffmpeg for ${platform}-${arch}`);
+
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to download ffmpeg: HTTP ${response.status}`);
+  }
+
+  const binary = Bun.gunzipSync(new Uint8Array(await response.arrayBuffer()));
+  fs.mkdirSync(packageDir, { recursive: true });
+  await Bun.write(target, binary);
+  if (platform !== "win32") fs.chmodSync(target, 0o755);
+}
+
+export type BuildPrepareContext = {
+  buildDir: string;
+  tempDir: string;
+  extractDir: string;
+  binaryPath: string;
+};
+
+/**
+ * Позволяет подменить распаковку установщика. На macOS официальная сборка
+ * поставляется в .dmg, поэтому её нужно смонтировать через hdiutil, а не 7zip.
+ */
+export type BuildPrepare = (context: BuildPrepareContext) => Promise<void>;
+
+export async function processBuild(build: AppBuild, prepare?: BuildPrepare) {
   const buildDir = path.resolve(path.join(__projectRoot, ".versions", build.version));
   const tempDir = path.join(buildDir, "temp");
   const buildBinaryPath = path.join(tempDir, "build.bin");
@@ -52,7 +98,11 @@ export async function processBuild(build: AppBuild) {
   logProgress(`[2] Extracting build ${build.version} to ${extractDir}`);
 
   try {
-    await _7z.unpack(buildBinaryPath, extractDir);
+    if (prepare) {
+      await prepare({ buildDir, tempDir, extractDir, binaryPath: buildBinaryPath });
+    } else {
+      await _7z.unpack(buildBinaryPath, extractDir);
+    }
     logProgress(`✔️   Done`);
   } catch (error) {
     logProgress(`❌ Failed to extract build ${build.version}: ${error}`);
@@ -62,21 +112,27 @@ export async function processBuild(build: AppBuild) {
   logProgress(`[3] Find and extract app.asar`);
 
   const appAsarPath = path.resolve(path.join(extractDir, "resources", "app.asar"));
-  const appIconPath = path.resolve(path.join(extractDir, "resources", "assets", "icon.ico"));
+  const appIconIcoPath = path.resolve(path.join(extractDir, "resources", "assets", "icon.ico"));
+  const appIconPngPath = path.resolve(path.join(extractDir, "resources", "assets", "icon.png"));
 
-  if (appAsarPath) {
+  if (fs.existsSync(appAsarPath)) {
     logProgress(`✔️   Found app.asar`);
   } else {
     logProgress(`❌ app.asar was not found inside the extracted installer for ${build.version}`);
     return;
   }
 
+  const appIconPath = fs.existsSync(appIconIcoPath)
+    ? appIconIcoPath
+    : fs.existsSync(appIconPngPath)
+      ? appIconPngPath
+      : "";
+
   if (appIconPath) {
     logProgress(`✔️   Found app icon`);
-    fs.copyFileSync(appIconPath, path.join(buildDir, "icon.ico"));
+    fs.copyFileSync(appIconPath, path.join(buildDir, path.basename(appIconPath)));
   } else {
-    logProgress(`❌ app icon was not found inside the extracted installer for ${build.version}`);
-    return;
+    logProgress(`⚠️   app icon was not found inside the extracted installer for ${build.version}`);
   }
 
   try {
@@ -88,8 +144,10 @@ export async function processBuild(build: AppBuild) {
   }
 
   try {
-    fs.mkdirSync(path.join(buildDir, "src", "assets"));
-    fs.copyFileSync(appIconPath, path.join(buildDir, "src", "assets", "icon.ico"));
+    fs.mkdirSync(path.join(buildDir, "src", "assets"), { recursive: true });
+    if (fs.existsSync(appIconIcoPath)) {
+      fs.copyFileSync(appIconIcoPath, path.join(buildDir, "src", "assets", "icon.ico"));
+    }
     fs.copyFileSync(path.join(__projectRoot, "yaicon.png"), path.join(buildDir, "src", "assets", "icon.png"));
     logProgress(`✔️   Extracted app icons`);
   } catch (error) {
@@ -460,6 +518,7 @@ export async function processBuild(build: AppBuild) {
   logProgress(`🛠️  Build modded app`);
 
   await $`bun install`.cwd(buildModdedDir);
+  await ensureFfmpegBinary(buildModdedDir);
 
   // await $`bunx electron .`.cwd(buildModdedDir);
 

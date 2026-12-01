@@ -30,11 +30,12 @@
 
 | Платформа | Формат | Статус |
 | --- | --- | --- |
-| Windows | `.exe` (NSIS) | ✅ Собирается и проверяется |
-| macOS | `.zip` с `.app` | ⚠️ Неподписанная сборка, требует обхода Gatekeeper |
+| Windows | `.exe` (NSIS) | ✅ Собирается локально и в CI |
+| macOS | `.zip` с `.app` | ✅ Собирается в GitHub Actions (macOS-раннер) |
 
 > [!IMPORTANT]
 > Сборки не подписаны сертификатом. Windows SmartScreen и macOS Gatekeeper могут показать предупреждение — это нормально для локальных сборок.
+> macOS-сборка создаётся автоматически в GitHub Actions, потому что `.app` нельзя корректно собрать на Windows.
 
 ## 💀 Ограничения
 
@@ -43,7 +44,7 @@
 
 ## 🚀 Установка
 
-1. Скачайте последний релиз со страницы [Releases](https://github.com/Vzlomhik2005/Yandex-Music-Mod/releases/latest).
+1. Скачайте последний релиз со страницы [Releases](https://github.com/Morfdi/Yandex-Music-Mod/releases/latest).
 2. Windows: запустите `Яндекс Музыка Setup x.y.z.exe` и установите.
 3. macOS: распакуйте `.zip`, перетащите `Яндекс Музыка.app` в `Applications`.
    - Если система блокирует запуск: правый клик по приложению → «Открыть», либо выполните
@@ -62,7 +63,11 @@ bun ./scripts/build-app.ts
 Скрипт скачивает официальный установщик Яндекс Музыки (5.97.3), распаковывает `app.asar`, патчит приложение, собирает UI и создаёт установщик.
 
 - Windows: `.versions/<version>/mod/dist/Яндекс Музыка Setup <version>.exe`
-- macOS: `.versions/<version>/mod/dist-mac/` (`.app` + `.zip`)
+- macOS (только на macOS): `bun ./scripts/build-mac.ts` → `.versions/<version>/mod/dist/*.zip`
+
+Сборка macOS также запускается автоматически в [GitHub Actions](.github/workflows/build.yml)
+(`macos-14`): вручную через «Run workflow» или при пуше тега `v*` — тогда установщики
+Windows и macOS прикрепляются к релизу.
 
 ## 🎨 Кастомизация
 
