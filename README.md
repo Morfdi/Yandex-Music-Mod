@@ -45,8 +45,9 @@
 ## 🚀 Установка
 
 1. Скачайте последний релиз со страницы [Releases](https://github.com/Morfdi/Yandex-Music-Mod/releases/latest).
-2. Windows: запустите `Яндекс Музыка Setup x.y.z.exe` и установите.
-3. macOS: распакуйте `.zip`, перетащите `Яндекс Музыка.app` в `Applications`.
+2. Windows: запустите `Yandex-Music-Mod-Setup-5.97.3.exe` и установите.
+3. macOS: скачайте `Yandex-Music-Mod-5.97.3-mac-x64.zip`, распакуйте и перетащите `Яндекс Музыка.app` в `Applications`.
+   - Сборка для Intel; на Apple Silicon macOS запустит её через Rosetta 2 (система предложит установить).
    - Если система блокирует запуск: правый клик по приложению → «Открыть», либо выполните
      `xattr -dr com.apple.quarantine "/Applications/Яндекс Музыка.app"`.
 4. Готово! Мод можно использовать параллельно с обычной Яндекс Музыкой.
