@@ -38,6 +38,7 @@ jobs:
         with:
           name: yandex-music-mod-macos
           path: .versions/*/mod/dist/*.zip
+          include-hidden-files: true
           if-no-files-found: error
 
   windows:
@@ -63,6 +64,7 @@ jobs:
         with:
           name: yandex-music-mod-windows
           path: .versions/*/mod/dist/*Setup*.exe
+          include-hidden-files: true
           if-no-files-found: error
 
   release:
