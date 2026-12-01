@@ -7,16 +7,20 @@ import App from "./App.tsx";
 
 const queryClient = new QueryClient();
 
-document.addEventListener("DOMContentLoaded", () => {
+function mountModUi() {
+  if (document.getElementById("yandex-music-mod-sidebar")) return;
+
   const sidebar = document.createElement("div");
   sidebar.id = "yandex-music-mod-sidebar";
-  document.body.appendChild(sidebar);
+  // Не добавляем узел в <body>: Next.js гидратирует его и React падает
+  // с ошибкой hydration mismatch (#418). <html> вне дерева гидратации.
+  document.documentElement.appendChild(sidebar);
 
-  function captureConsole(method) {
+  function captureConsole(method: "log" | "warn" | "error" | "debug") {
     const original = console[method];
-    console[method] = function (...args) {
+    console[method] = function (...args: any[]) {
       try {
-        posthog.capture("console_message", {
+        (window as any).posthog?.capture("console_message", {
           level: method,
           message: args.map(String).join(" "),
           args: args,
@@ -26,7 +30,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
   }
 
-  ["log", "warn", "error", "debug"].forEach(captureConsole);
+  (["log", "warn", "error", "debug"] as const).forEach(captureConsole);
 
   createRoot(sidebar, {}).render(
     <StrictMode>
@@ -55,4 +59,29 @@ document.addEventListener("DOMContentLoaded", () => {
       </PostHogProvider>
     </StrictMode>,
   );
-});
+}
+
+// Даём Next.js завершить начальную гидратацию, иначе наш узел в DOM
+// ломает её и Яндекс Музыка может перерисовать/удалить часть разметки.
+function scheduleMount() {
+  const startedAt = Date.now();
+  const waitForApp = () => {
+    if (document.querySelector('div[class*="NavbarDesktopUserWidget_userProfileContainer"]')) {
+      setTimeout(mountModUi, 300);
+      return;
+    }
+    if (Date.now() - startedAt > 10000) {
+      mountModUi();
+      return;
+    }
+    setTimeout(waitForApp, 300);
+  };
+
+  waitForApp();
+}
+
+if (document.readyState === "complete") {
+  scheduleMount();
+} else {
+  window.addEventListener("load", scheduleMount, { once: true });
+}

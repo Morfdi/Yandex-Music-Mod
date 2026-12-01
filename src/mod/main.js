@@ -13,6 +13,52 @@ console.log("bundled ffmpeg binary path:", pathToFfmpeg);
 const appFolder = electron.app.getPath("userData");
 const settingsFilePath = path.join(appFolder, "mod_settings.json");
 const defaultDownloadPath = path.join(appFolder, "Downloads");
+const pluginsFolder = path.join(appFolder, "plugins");
+const fontsFolder = path.join(appFolder, "fonts");
+
+const EXAMPLE_PLUGIN = `// Пример плагина Yandex Music Mod.
+// Плагин — обычный .js файл в этой папке.
+// Включите его в меню мода → «Плагины».
+
+api.log("Example plugin loaded");
+
+function onLoad() {
+  api.ui.toast("Пример плагина загружен");
+  api.onDispose(
+    api.player.onTrackChange((track) => {
+      api.log("Сейчас играет:", track.artists.map((artist) => artist.name).join(", "), "—", track.title);
+    }),
+  );
+}
+
+function onUnload() {
+  api.log("Example plugin unloaded");
+}
+`;
+
+fs.mkdirSync(pluginsFolder, { recursive: true });
+fs.mkdirSync(fontsFolder, { recursive: true });
+
+// Диалоги должны открываться поверх окна приложения, иначе их легко не заметить.
+function getDialogParent(event) {
+  try {
+    return event?.sender ? electron.BrowserWindow.fromWebContents(event.sender) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function showOpenDialogFor(event, options) {
+  const parent = getDialogParent(event);
+  return parent
+    ? electron.dialog.showOpenDialog(parent, options)
+    : electron.dialog.showOpenDialog(options);
+}
+
+const examplePluginPath = path.join(pluginsFolder, "example-plugin.js");
+if (!fs.existsSync(examplePluginPath)) {
+  fs.writeFileSync(examplePluginPath, EXAMPLE_PLUGIN, "utf8");
+}
 
 // Создание папки для хранения настроек пользователя
 fs.mkdir(appFolder, { recursive: true }, (err) => {
@@ -81,6 +127,236 @@ electron.ipcMain.handle("yandexMusicMod.selectDownloadFolder", async (_ev) => {
   return { success: true, path: result.filePaths[0] };
 });
 
+// window API - выбор файла с текстом песни
+electron.ipcMain.handle("yandexMusicMod.selectLyricsFile", async (event) => {
+  const result = await showOpenDialogFor(event, {
+    properties: ["openFile"],
+    title: "Выберите файл с текстом песни",
+    filters: [
+      { name: "Текст песни", extensions: ["txt", "lrc", "text"] },
+      { name: "Все файлы", extensions: ["*"] },
+    ],
+  });
+
+  if (result.canceled || !result.filePaths.length) {
+    return { success: false, path: null, fileName: null, content: null };
+  }
+
+  const filePath = result.filePaths[0];
+
+  try {
+    const buffer = fs.readFileSync(filePath);
+    let content;
+
+    // UTF-8 BOM
+    if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+      content = buffer.subarray(3).toString("utf8");
+    } else {
+      content = buffer.toString("utf8");
+
+      // Если в тексте есть символы замены, скорее всего файл в Windows-1251
+      if (content.includes("\uFFFD")) {
+        try {
+          content = new TextDecoder("windows-1251").decode(buffer);
+        } catch (e) {
+          console.warn("Failed to decode lyrics file as windows-1251:", e);
+        }
+      }
+    }
+
+    content = content.replace(/\r\n?/g, "\n");
+
+    return {
+      success: true,
+      path: filePath,
+      fileName: path.basename(filePath),
+      content,
+    };
+  } catch (error) {
+    console.error("Failed to read lyrics file:", error);
+    return { success: false, path: filePath, fileName: path.basename(filePath), content: null, error: error.message };
+  }
+});
+
+// window API - плагины
+electron.ipcMain.handle("yandexMusicMod.listPlugins", () => {
+  try {
+    return fs
+      .readdirSync(pluginsFolder, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".js"))
+      .map((entry) => {
+        const stat = fs.statSync(path.join(pluginsFolder, entry.name));
+        return {
+          fileName: entry.name,
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+        };
+      })
+      .sort((a, b) => a.fileName.localeCompare(b.fileName));
+  } catch (error) {
+    console.error("Failed to list plugins:", error);
+    return [];
+  }
+});
+
+electron.ipcMain.handle("yandexMusicMod.readPlugin", (_ev, fileName) => {
+  try {
+    const safeName = path.basename(String(fileName));
+    if (safeName !== fileName || !safeName.endsWith(".js")) {
+      return { success: false, error: "Некорректное имя плагина" };
+    }
+
+    const pluginPath = path.join(pluginsFolder, safeName);
+    if (!fs.existsSync(pluginPath)) {
+      return { success: false, error: "Плагин не найден" };
+    }
+
+    return { success: true, code: fs.readFileSync(pluginPath, "utf8") };
+  } catch (error) {
+    console.error("Failed to read plugin:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+electron.ipcMain.handle("yandexMusicMod.openPluginsFolder", async () => {
+  const result = await electron.shell.openPath(pluginsFolder);
+  return { success: !result, error: result || undefined, path: pluginsFolder };
+});
+
+electron.ipcMain.handle("yandexMusicMod.getPluginsFolder", () => pluginsFolder);
+
+electron.ipcMain.handle("yandexMusicMod.installPlugin", async (event) => {
+  const result = await showOpenDialogFor(event, {
+    properties: ["openFile"],
+    title: "Выберите плагин",
+    filters: [{ name: "JavaScript плагин", extensions: ["js"] }],
+  });
+
+  if (result.canceled || !result.filePaths.length) {
+    return { success: false, error: "Отменено" };
+  }
+
+  try {
+    const sourcePath = result.filePaths[0];
+    let fileName = sanitize(path.basename(sourcePath));
+    if (!fileName.endsWith(".js")) fileName += ".js";
+
+    let destinationPath = path.join(pluginsFolder, fileName);
+    if (fs.existsSync(destinationPath)) {
+      const baseName = path.basename(fileName, ".js");
+      fileName = `${baseName}-${Date.now()}.js`;
+      destinationPath = path.join(pluginsFolder, fileName);
+    }
+
+    fs.copyFileSync(sourcePath, destinationPath);
+    return { success: true, fileName };
+  } catch (error) {
+    console.error("Failed to install plugin:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+electron.ipcMain.handle("yandexMusicMod.deletePlugin", (_ev, fileName) => {
+  try {
+    const safeName = path.basename(String(fileName));
+    if (safeName !== fileName || !safeName.endsWith(".js")) {
+      return { success: false, error: "Некорректное имя плагина" };
+    }
+
+    const pluginPath = path.join(pluginsFolder, safeName);
+    if (!fs.existsSync(pluginPath)) {
+      return { success: false, error: "Плагин не найден" };
+    }
+
+    fs.unlinkSync(pluginPath);
+    return { success: true };
+  } catch (error) {
+    console.error("Failed to delete plugin:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+// Шрифты: выбор локального файла и чтение его как data URL
+const FONT_MIME_TYPES = {
+  woff2: "font/woff2",
+  woff: "font/woff",
+  ttf: "font/ttf",
+  otf: "font/otf",
+};
+
+electron.ipcMain.handle("yandexMusicMod.selectFontFile", async (event) => {
+  try {
+    const result = await showOpenDialogFor(event, {
+      title: "Выберите файл шрифта",
+      properties: ["openFile"],
+      filters: [{ name: "Шрифты", extensions: Object.keys(FONT_MIME_TYPES) }],
+    });
+
+    if (result.canceled || !result.filePaths.length) {
+      return { success: false, canceled: true };
+    }
+
+    const sourcePath = result.filePaths[0];
+    const extension = path.extname(sourcePath).slice(1).toLowerCase();
+    if (!FONT_MIME_TYPES[extension]) {
+      return { success: false, error: "Неподдерживаемый формат шрифта" };
+    }
+
+    const baseName = sanitize(path.basename(sourcePath, path.extname(sourcePath))) || "custom-font";
+    let fileName = `${baseName}.${extension}`;
+    let index = 1;
+    while (fs.existsSync(path.join(fontsFolder, fileName)) && path.resolve(sourcePath) !== path.resolve(path.join(fontsFolder, fileName))) {
+      fileName = `${baseName}-${index++}.${extension}`;
+    }
+
+    const destinationPath = path.join(fontsFolder, fileName);
+    if (path.resolve(sourcePath) !== path.resolve(destinationPath)) {
+      fs.copyFileSync(sourcePath, destinationPath);
+    }
+
+    return {
+      success: true,
+      fileName,
+      family: path.basename(fileName, path.extname(fileName)),
+      extension,
+    };
+  } catch (error) {
+    console.error("Failed to select font file:", error);
+    return { success: false, error: error.message };
+  }
+});
+
+electron.ipcMain.handle("yandexMusicMod.getFontFile", (_ev, fileName) => {
+  try {
+    const safeName = sanitize(path.basename(String(fileName || "")));
+    if (!safeName || safeName !== String(fileName)) {
+      return { success: false, error: "Некорректное имя файла" };
+    }
+
+    const fontPath = path.join(fontsFolder, safeName);
+    if (!fs.existsSync(fontPath)) {
+      return { success: false, error: "Файл шрифта не найден" };
+    }
+
+    const extension = path.extname(fontPath).slice(1).toLowerCase();
+    const mimeType = FONT_MIME_TYPES[extension];
+    if (!mimeType) {
+      return { success: false, error: "Неподдерживаемый формат шрифта" };
+    }
+
+    const base64 = fs.readFileSync(fontPath).toString("base64");
+    return {
+      success: true,
+      fileName: safeName,
+      family: path.basename(safeName, path.extname(safeName)),
+      dataUrl: `data:${mimeType};base64,${base64}`,
+    };
+  } catch (error) {
+    console.error("Failed to read font file:", error);
+    return { success: false, error: error.message };
+  }
+});
+
 // window API - открытие папки для загрузки треков
 electron.ipcMain.handle("yandexMusicMod.openFolder", async (_ev, folderPath) => {
   try {
@@ -95,8 +371,8 @@ electron.ipcMain.handle("yandexMusicMod.openFolder", async (_ev, folderPath) => 
 // window API - загрузка трека
 electron.ipcMain.handle(
   "yandexMusicMod.downloadTrack",
-  async (_ev, downloadInfo, trackMeta, customDownloadPath = null) => {
-    console.log("Backend get download request: ", downloadInfo.url);
+  async (_ev, downloadInfo, trackMeta, customDownloadPath = null, saveAsMp3 = false) => {
+    console.log("Backend get download request: ", downloadInfo.url, "saveAsMp3:", saveAsMp3);
 
     let saveFolder;
     if (customDownloadPath) {
@@ -115,7 +391,9 @@ electron.ipcMain.handle(
     }
 
     // Generate filename from trackMeta or use default
-    const fileExtension = downloadInfo.codec.includes("flac") ? "flac" : "mp3";
+    // Если включена галочка «Сохранять в MP3», всегда конвертируем в MP3.
+    // Иначе сохраняем FLAC для lossless-качества и MP3 для остальных вариантов.
+    const fileExtension = saveAsMp3 || !downloadInfo.codec.includes("flac") ? "mp3" : "flac";
     const trackFileName = sanitize(
       `${trackMeta.artists.map((a) => a.name).join(", ")} - ${trackMeta.title} ${trackMeta.version || ""}`,
     )
@@ -141,17 +419,26 @@ electron.ipcMain.handle(
       const decryptedData = await decryptYandexAudio(response.data, downloadInfo.key);
 
       // Write decrypted data to file
-      fs.writeFile(trackFilePath, Buffer.from(decryptedData), (err) => {
-        if (err) {
-          console.error("Error saving decrypted file:", err);
-          return { ok: false, error: "Error saving decrypted file: " + err };
-        }
+      try {
+        fs.writeFileSync(trackFilePath, Buffer.from(decryptedData));
         console.log("Download and Decryption Completed");
-      });
+      } catch (err) {
+        console.error("Error saving decrypted file:", err);
+        return { ok: false, error: "Error saving decrypted file: " + err };
+      }
 
       // 2. Copy/reencode audio using direct ffmpeg command
       await new Promise((resolve, reject) => {
-        const ffmpegArgs = ["-i", JSON.stringify(trackFilePath), "-y", JSON.stringify(trackTempFilePath)];
+        const ffmpegArgs = ["-i", JSON.stringify(trackFilePath), "-vn"];
+
+        if (fileExtension === "mp3") {
+          // 320 kbps — максимальное качество для MP3
+          ffmpegArgs.push("-c:a", "libmp3lame", "-b:a", "320k");
+        } else {
+          ffmpegArgs.push("-c:a", "flac");
+        }
+
+        ffmpegArgs.push("-y", JSON.stringify(trackTempFilePath));
         const command = `${JSON.stringify(pathToFfmpeg)} ${ffmpegArgs.join(" ")}`;
 
         console.log("Executing FFmpeg command:", command);

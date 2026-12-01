@@ -23,3 +23,15 @@ import "./features/discord-RPC/discordRPC";
 
 // Инициализация settings
 import "./features/settings";
+
+// Инициализация пользовательских текстов песен
+import "./features/custom-lyrics/custom-lyrics";
+
+// Инициализация личной статистики
+import "./features/stats/stats";
+
+// Инициализация кастомизации интерфейса
+import "./features/customization/customization";
+
+// Инициализация системы плагинов
+import "./features/plugins/plugins";

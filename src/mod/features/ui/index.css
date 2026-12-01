@@ -124,7 +124,3 @@
 aside[class*="Navbar_root_collapsed"] span.trigger-text {
   display: none;
 }
-
-div[data-test-id="LIKES_HISTORY_COVERS"] {
-  display: none;
-}

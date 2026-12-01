@@ -119,20 +119,40 @@ export async function processBuild(build: AppBuild) {
 
   logProgress(`[6] Patching app.asar`);
 
-  // Key files for patching
-  const staticFiles = {
-    packageJson: path.join(buildModdedDir, "package.json"),
-    configJs: path.join(buildModdedDir, "main", "config.js"),
-    mainJs: path.join(buildModdedDir, "main", "index.js"),
-    preloadJs: path.join(buildModdedDir, "main", "lib", "preload.js"),
-    createWindowJs: path.join(buildModdedDir, "main", "lib", "createWindow.js"),
-    updaterJs: path.join(buildModdedDir, "main", "lib", "updater.js"),
-    systemMenuJs: path.join(buildModdedDir, "main", "lib", "systemMenu.js"),
+  // Key files for patching.
+  // В новых сборках Яндекс Музыки main-процесс собран в один index.js,
+  // поэтому поддерживаем и старую структуру main/*, и новую плоскую.
+  type StaticFiles = {
+    packageJson: string;
+    mainJs: string;
+    preloadJs: string;
+    configJs?: string;
+    createWindowJs?: string;
+    updaterJs?: string;
+    systemMenuJs?: string;
   };
+
+  const bundledMain = fs.existsSync(path.join(buildModdedDir, "index.js"));
+
+  const staticFiles: StaticFiles = bundledMain
+    ? {
+        packageJson: path.join(buildModdedDir, "package.json"),
+        mainJs: path.join(buildModdedDir, "index.js"),
+        preloadJs: path.join(buildModdedDir, "preload.js"),
+      }
+    : {
+        packageJson: path.join(buildModdedDir, "package.json"),
+        configJs: path.join(buildModdedDir, "main", "config.js"),
+        mainJs: path.join(buildModdedDir, "main", "index.js"),
+        preloadJs: path.join(buildModdedDir, "main", "lib", "preload.js"),
+        createWindowJs: path.join(buildModdedDir, "main", "lib", "createWindow.js"),
+        updaterJs: path.join(buildModdedDir, "main", "lib", "updater.js"),
+        systemMenuJs: path.join(buildModdedDir, "main", "lib", "systemMenu.js"),
+      };
 
   logProgress(`🛠️  Locate static files [${Object.keys(staticFiles).join(", ")}]`);
 
-  for (const file of Object.keys(staticFiles) as (keyof typeof staticFiles)[]) {
+  for (const file of ["packageJson", "mainJs", "preloadJs"] as const) {
     if (fs.existsSync(staticFiles[file])) {
       logProgress(`✔️   Found ${file}`);
     } else {
@@ -141,9 +161,20 @@ export async function processBuild(build: AppBuild) {
     }
   }
 
+  for (const file of ["configJs", "createWindowJs", "updaterJs", "systemMenuJs"] as const) {
+    const filePath = staticFiles[file];
+    if (filePath && fs.existsSync(filePath)) {
+      logProgress(`✔️   Found ${file}`);
+    } else {
+      logProgress(`⚠️   ${file} not found, skipping compatibility patch`);
+    }
+  }
+
   logProgress(`🛠️  Patch package.json`);
 
   let packageJsonContents = JSON.parse(fs.readFileSync(staticFiles.packageJson, "utf8"));
+  packageJsonContents.dependencies ??= {};
+  packageJsonContents.devDependencies ??= {};
   const bannedDependencies = ["@yandex-chats/signer"];
   packageJsonContents.dependencies = Object.fromEntries(
     Object.entries(packageJsonContents.dependencies).filter(([key]) => !bannedDependencies.includes(key)),
@@ -151,6 +182,10 @@ export async function processBuild(build: AppBuild) {
   packageJsonContents.devDependencies = Object.fromEntries(
     Object.entries(packageJsonContents.devDependencies).filter(([key]) => !bannedDependencies.includes(key)),
   );
+  packageJsonContents.common ??= {};
+  packageJsonContents.meta ??= {};
+  packageJsonContents.appConfig ??= {};
+
   packageJsonContents.common.REFRESH_EVENT_TRIGGER_TIME_MS = 999_999_999;
   packageJsonContents.common.UPDATE_POLL_INTERVAL_MS = 999_999_999;
   packageJsonContents.common.SUPPORT_URL = "<empty>";
@@ -172,7 +207,10 @@ export async function processBuild(build: AppBuild) {
       icon: "assets/icon.ico",
     },
     mac: {
-      icon: "assets/icon.ico",
+      icon: "assets/icon.png",
+      category: "public.app-category.music",
+      target: ["zip"],
+      identity: null,
     },
     linux: {
       icon: "assets/icon.png",
@@ -206,60 +244,72 @@ export async function processBuild(build: AppBuild) {
 
   logProgress(`🛠️  Enable devtools`);
 
-  const configJsContents = fs
-    .readFileSync(staticFiles.configJs, "utf8")
-    .replaceAll("enableDevTools: false", "enableDevTools: true")
-    .replaceAll("enableDevTools:false", "enableDevTools: true")
-    .replaceAll("enableAutoUpdate: true", "enableAutoUpdate: false")
-    .replaceAll("enableAutoUpdate:true", "enableAutoUpdate: false");
-  fs.writeFileSync(staticFiles.configJs, configJsContents);
+  if (staticFiles.configJs && fs.existsSync(staticFiles.configJs)) {
+    const configJsContents = fs
+      .readFileSync(staticFiles.configJs, "utf8")
+      .replaceAll("enableDevTools: false", "enableDevTools: true")
+      .replaceAll("enableDevTools:false", "enableDevTools: true")
+      .replaceAll("enableAutoUpdate: true", "enableAutoUpdate: false")
+      .replaceAll("enableAutoUpdate:true", "enableAutoUpdate: false");
+    fs.writeFileSync(staticFiles.configJs, configJsContents);
+  } else {
+    logProgress(`⚠️   configJs missing, devtools patch skipped`);
+  }
 
   // Чтение конфига на предмет настройки devtools/systemToolbar которая включает панель инструментов
-  const systemMenuJsContents =
-    `
-    const fs = require("fs");
-    const path = require("path");
-    const electron = require("electron");
-    const appFolder = electron.app.getPath("userData");
-    const settingsFilePath = path.join(appFolder, "mod_settings.json");
-    let enableSystemToolbar = false;
-    try {
-      enableSystemToolbar = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"))["devtools/systemToolbar"];
-    } catch (e) {}\n` +
-    fs
-      .readFileSync(staticFiles.systemMenuJs, "utf8")
-      .replaceAll("deviceInfo_js_1.devicePlatform === platform_js_1.Platform.MACOS", "enableSystemToolbar");
-  fs.writeFileSync(staticFiles.systemMenuJs, systemMenuJsContents);
+  if (staticFiles.systemMenuJs && fs.existsSync(staticFiles.systemMenuJs)) {
+    const systemMenuJsContents =
+      `
+      const fs = require("fs");
+      const path = require("path");
+      const electron = require("electron");
+      const appFolder = electron.app.getPath("userData");
+      const settingsFilePath = path.join(appFolder, "mod_settings.json");
+      let enableSystemToolbar = false;
+      try {
+        enableSystemToolbar = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"))["devtools/systemToolbar"];
+      } catch (e) {}\n` +
+      fs
+        .readFileSync(staticFiles.systemMenuJs, "utf8")
+        .replaceAll("deviceInfo_js_1.devicePlatform === platform_js_1.Platform.MACOS", "enableSystemToolbar");
+    fs.writeFileSync(staticFiles.systemMenuJs, systemMenuJsContents);
+  } else {
+    logProgress(`⚠️   systemMenuJs missing, system toolbar patch skipped`);
+  }
 
   // Чтение конфига на предмет настройки devtools/systemToolbar которая отключает системную рамку окна а также включает возможность открыть devtools
-  let createWindowJsContents =
-    `
-    const fs = require("fs");
-    const path = require("path");
-    const electron = require("electron");
-    const appFolder = electron.app.getPath("userData");
-    const settingsFilePath = path.join(appFolder, "mod_settings.json");
-    let enableSystemToolbar = false;
-    try {
-      enableSystemToolbar = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"))["devtools/systemToolbar"];
-    } catch (e) {}\n` +
-    fs
-      .readFileSync(staticFiles.createWindowJs, "utf8")
-      .replaceAll("config_js_1.config.app.enableDevTools", "true")
-      .replaceAll("titleBarStyle: 'hidden'", "titleBarStyle: !enableSystemToolbar && 'hidden'")
-      .replaceAll("titleBarStyle:'hidden'", "titleBarStyle: !enableSystemToolbar && 'hidden'")
-      .replaceAll("minWidth: 768", "minWidth: 360")
-      .replaceAll("minHeight: 650", "minHeight: 550")
-      .replaceAll("show: false", "show: true");
+  if (staticFiles.createWindowJs && fs.existsSync(staticFiles.createWindowJs)) {
+    let createWindowJsContents =
+      `
+      const fs = require("fs");
+      const path = require("path");
+      const electron = require("electron");
+      const appFolder = electron.app.getPath("userData");
+      const settingsFilePath = path.join(appFolder, "mod_settings.json");
+      let enableSystemToolbar = false;
+      try {
+        enableSystemToolbar = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"))["devtools/systemToolbar"];
+      } catch (e) {}\n` +
+      fs
+        .readFileSync(staticFiles.createWindowJs, "utf8")
+        .replaceAll("config_js_1.config.app.enableDevTools", "true")
+        .replaceAll("titleBarStyle: 'hidden'", "titleBarStyle: !enableSystemToolbar && 'hidden'")
+        .replaceAll("titleBarStyle:'hidden'", "titleBarStyle: !enableSystemToolbar && 'hidden'")
+        .replaceAll("minWidth: 768", "minWidth: 360")
+        .replaceAll("minHeight: 650", "minHeight: 550")
+        .replaceAll("show: false", "show: true");
 
-  // Автоматически открывать devtools при запуске приложения
-  if (process.env.AUTO_OPEN_DEVTOOLS?.toLowerCase() === "true")
-    createWindowJsContents = createWindowJsContents.replaceAll(
-      "return window",
-      "window.webContents.openDevTools();\n" + "return window",
-    );
+    // Автоматически открывать devtools при запуске приложения
+    if (process.env.AUTO_OPEN_DEVTOOLS?.toLowerCase() === "true")
+      createWindowJsContents = createWindowJsContents.replaceAll(
+        "return window",
+        "window.webContents.openDevTools();\n" + "return window",
+      );
 
-  fs.writeFileSync(staticFiles.createWindowJs, createWindowJsContents);
+    fs.writeFileSync(staticFiles.createWindowJs, createWindowJsContents);
+  } else {
+    logProgress(`⚠️   createWindowJs missing, window patch skipped`);
+  }
 
   logProgress(`✔️   Done`);
 
@@ -278,21 +328,27 @@ export async function processBuild(build: AppBuild) {
     "https://strm.yandex.ru/ping",
   ];
 
-  let mainJsContents = fs.readFileSync(staticFiles.mainJs, "utf8").replaceAll(
-    "createWindow)();",
-    "createWindow)();" +
-      `
-      const { session } = require("electron");
-      session.defaultSession.webRequest.onBeforeRequest(
-        {
-          urls: ${JSON.stringify(blockedAnalyticsUrls)},
-        },
-        (details, callback) => {
-          callback({ cancel: true });
-        },
-      );
+  let mainJsContents = fs.readFileSync(staticFiles.mainJs, "utf8");
 
-      session.defaultSession.webRequest.onBeforeSendHeaders(
+  // В новых сборках createWindow спрятан внутри бандла, поэтому
+  // блокировку аналитики добавляем безопасно через app.whenReady().
+  if (!mainJsContents.includes("yandexMusicMod analytics")) {
+    mainJsContents =
+      `
+// yandexMusicMod analytics
+(() => {
+  const { app, session } = require("electron");
+  app.whenReady().then(() => {
+    session.defaultSession.webRequest.onBeforeRequest(
+      {
+        urls: ${JSON.stringify(blockedAnalyticsUrls)},
+      },
+      (details, callback) => {
+        callback({ cancel: true });
+      },
+    );
+
+    session.defaultSession.webRequest.onBeforeSendHeaders(
       {
         urls: ["https://api.music.yandex.net/*"],
       },
@@ -304,9 +360,10 @@ export async function processBuild(build: AppBuild) {
         callback({ requestHeaders: details.requestHeaders });
       },
     );
-
-`,
-  );
+  });
+})();
+` + mainJsContents;
+  }
 
   logProgress(`✔️   Done`);
 
@@ -317,8 +374,7 @@ export async function processBuild(build: AppBuild) {
     fs.rmSync(splashScreenPath, { recursive: true, force: true });
     logProgress(`✔️   Done`);
   } else {
-    logProgress(`❌ Splash screen was not found inside the sources for ${build.version}`);
-    return;
+    logProgress(`⚠️   Splash screen was not found, skipping`);
   }
 
   logProgress(`🛠️  Copy mods to build`);
@@ -344,6 +400,7 @@ export async function processBuild(build: AppBuild) {
   let preloadJsContents =
     fs.readFileSync(staticFiles.preloadJs, "utf8") +
     `\n\n// yandexMusicMod preload.js\n(async () => {
+        const electron_1 = require("electron");
         ${fs.readFileSync(path.join(modCompiledDir, "preload.js"), "utf8")}
       })();`;
 

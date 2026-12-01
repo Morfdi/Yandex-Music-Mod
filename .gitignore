@@ -1,0 +1,11 @@
+node_modules/
+.versions/
+package-lock.json
+dist/
+dist-mac/
+*.log
+*.exe
+*.dmg
+*.blockmap
+*.zip
+.DS_Store

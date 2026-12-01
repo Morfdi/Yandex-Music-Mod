@@ -1,5 +1,4 @@
 import { ThemeProvider } from "./contexts/ThemeContext";
-import { useQuery } from "@tanstack/react-query";
 
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@ui/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/ui/tooltip";
@@ -13,6 +12,10 @@ import { IPChecker } from "@ui/components/ip-checker";
 import { FontChanger } from "@ui/components/font-changer";
 import { Devtools } from "@ui/components/devtools";
 import { Downloader } from "@ui/components/downloader";
+import { CustomLyrics } from "@ui/components/custom-lyrics";
+import { Stats } from "@ui/components/stats";
+import { Customization } from "@ui/components/customization";
+import { Plugins } from "@ui/components/plugins";
 import { AutoBestQuality } from "@ui/components/auto-best-quality";
 import { DiscordRPC } from "@ui/components/discord-rpc";
 import { Settings } from "@ui/components/settings";
@@ -24,7 +27,7 @@ import logo from "@ui/assets/logo.png?inline";
 import discordBg from "@ui/assets/discord-bg.png?inline";
 
 import { FaDiscord, FaGithub } from "react-icons/fa";
-import { RxUpdate } from "react-icons/rx";
+import { toast } from "sonner";
 
 const IS_DEV = false;
 const DISCORD_INVITE_URL = "https://discord.gg/4nK7nk2sY8";
@@ -35,21 +38,6 @@ export default function App() {
   const [isSheetOpen, setIsSheetOpen] = useState(IS_DEV);
   const [devtoolsEnabled, setDevtoolsEnabled] = useState(false);
 
-  const appMetaQuery = useQuery({
-    queryKey: ["appMeta"],
-    queryFn: async () => {
-      const data = await fetch(
-        "https://raw.githubusercontent.com/Stephanzion/YandexMusicBetaMod/refs/heads/master/.meta/meta.json",
-      );
-      if (data.status !== 200) {
-        throw new Error("Failed to fetch app meta");
-      }
-      return data.json();
-    },
-    enabled: true,
-    retry: true,
-  });
-
   useEffect(() => {
     (async () => {
       setDevtoolsEnabled((await window.yandexMusicMod.getStorageValue("devtools/enabled")) || false);
@@ -58,6 +46,16 @@ export default function App() {
     window.yandexMusicMod.onStorageChanged((key: string, value: any) => {
       if (key.includes("devtools/enabled")) setDevtoolsEnabled(value);
     });
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const detail = (event as CustomEvent<{ message: string; options?: any }>).detail;
+      if (detail?.message) toast(detail.message, detail.options);
+    };
+
+    window.addEventListener("ym-mod-toast", handler);
+    return () => window.removeEventListener("ym-mod-toast", handler);
   }, []);
 
   useEffect(() => {
@@ -178,24 +176,12 @@ export default function App() {
           <ScrollArea className="flex h-full flex-col gap-4 overflow-hidden overflow-x-auto overflow-y-auto rounded-md">
             {devtoolsEnabled && <IPChecker />}
 
-            {appMetaQuery.isSuccess &&
-              appMetaQuery.data &&
-              appMetaQuery.data.modStable !== import.meta.env.VITE_MOD_VERSION && (
-                <div
-                  className="m-4 py-4 px-5 flex flex-row justify-center items-center gap-3 bg-secondary border-border rounded-xl hover:scale-105 transition-all cursor-pointer"
-                  onClick={() => window.open(appMetaQuery.data.downloadUrl, "_blank", "noreferrer")}
-                >
-                  <RxUpdate className="text-foreground h-[2.5rem]! w-[2.5rem]!" fill="currentColor" />
-                  <div className="flex flex-col gap-1 justify-center items-start">
-                    <span className="text-foreground text-base font-semibold">
-                      Доступно обновление v{appMetaQuery.data.modStable}
-                    </span>
-                    <span className="text-muted-foreground text-sm">Нажмите, чтобы скачать новую версию мода</span>
-                  </div>
-                </div>
-              )}
 
             <Downloader />
+            <CustomLyrics />
+            <Stats />
+            <Customization />
+            <Plugins />
             <DiscordRPC />
             <AutoLiker />
             <AutoBestQuality />

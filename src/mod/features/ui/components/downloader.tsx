@@ -21,6 +21,8 @@ import { toast } from "sonner";
 import { Alert, AlertDescription } from "@ui/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/components/ui/select";
 import { Input } from "@ui/components/ui/input";
+import { Switch } from "@ui/components/ui/switch";
+import { Label } from "@ui/components/ui/label";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/ui/tooltip";
 
 import { Info, FolderOpen, Folder } from "lucide-react";
@@ -45,6 +47,7 @@ export function Downloader() {
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [downloadStatusText, setDownloadStatusText] = useState("");
   const [downloadFolderPath, setDownloadFolderPath] = useState<string | null>(null);
+  const [saveAsMp3, setSaveAsMp3] = useState(false);
   const downloadCancelledRef = useRef(false);
 
   // Load saved download folder path on component mount
@@ -55,6 +58,9 @@ export function Downloader() {
         if (savedPath) {
           setDownloadFolderPath(savedPath);
         }
+
+        const savedSaveAsMp3 = await window.yandexMusicMod.getStorageValue("downloader/saveAsMp3");
+        setSaveAsMp3(savedSaveAsMp3 === true);
       } catch (error) {
         console.warn("Failed to load download folder path:", error);
       }
@@ -206,7 +212,8 @@ export function Downloader() {
       const downloadResult = await window.yandexMusicMod.downloadTrack(
         downloadInfo.value,
         tracks[i],
-        downloadFolderPath,
+        downloadFolderPath ?? undefined,
+        saveAsMp3,
       );
 
       if (downloadResult.error) {
@@ -335,6 +342,26 @@ export function Downloader() {
               ))}
             </SelectContent>
           </Select>
+        </div>
+
+        <div className="flex items-start gap-3">
+          <Switch
+            id="downloader-save-as-mp3"
+            checked={saveAsMp3}
+            onCheckedChange={(checked) => {
+              setSaveAsMp3(checked);
+              window.yandexMusicMod.setStorageValue("downloader/saveAsMp3", checked);
+            }}
+            disabled={isDownloading}
+          />
+          <div className="flex flex-col gap-0.5">
+            <Label htmlFor="downloader-save-as-mp3" className="cursor-pointer">
+              Сохранять в MP3
+            </Label>
+            <span className="text-xs text-muted-foreground">
+              Конвертировать скачанный трек в MP3 320 kbps (в том числе lossless)
+            </span>
+          </div>
         </div>
 
         <div className="flex gap-3">
