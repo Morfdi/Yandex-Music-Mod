@@ -62,7 +62,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: yandex-music-mod-windows
-          path: .versions/*/mod/dist/*.exe
+          path: .versions/*/mod/dist/*Setup*.exe
           if-no-files-found: error
 
   release:
